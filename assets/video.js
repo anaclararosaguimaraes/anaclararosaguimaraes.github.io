@@ -1,7 +1,17 @@
 const resumeKey = "portfolio:art-resume";
 const featured = document.querySelector("#featured-art");
 const playlist = [...document.querySelectorAll("video[data-activity-video]")];
-const videos = [...document.querySelectorAll("video")];
+const videos = [...document.querySelectorAll("video[data-viewport-video]")];
+const visibleVideos = new Set();
+let currentVideo = null;
+
+function playVideo(video) {
+  currentVideo = video;
+  video.muted = true;
+  video.play().catch(() => {
+    // If autoplay is blocked, the user can still use the native controls.
+  });
+}
 
 if (featured) {
   document.querySelectorAll("[data-resume-featured]").forEach((link) => {
@@ -41,10 +51,80 @@ if (first) {
 }
 
 videos.forEach((video) => {
+  video.controls = false;
+  video.tabIndex = 0;
+
+  const hideControls = () => {
+    if (!video.matches(":hover, :focus-visible, :fullscreen") && !video.webkitDisplayingFullscreen) {
+      video.controls = false;
+    }
+  };
+
+  video.addEventListener("pointerenter", (event) => {
+    if (event.pointerType === "mouse") video.controls = true;
+  });
+  video.addEventListener("pointerleave", hideControls);
+  video.addEventListener("click", () => { video.controls = true; });
+  video.addEventListener("focus", () => {
+    if (video.matches(":focus-visible")) video.controls = true;
+  });
+  video.addEventListener("blur", hideControls);
+  video.addEventListener("fullscreenchange", hideControls);
   video.addEventListener("play", () => {
+    currentVideo = video;
     videos.forEach((other) => {
       if (other !== video && !other.paused) other.pause();
     });
+  });
+});
+
+if ("IntersectionObserver" in window) {
+  let previousScroll = window.scrollY;
+
+  const observer = new IntersectionObserver((entries) => {
+    const entered = new Set();
+    for (const entry of entries) {
+      const video = entry.target;
+      if (entry.isIntersecting && entry.intersectionRect.height > 0) {
+        if (!visibleVideos.has(video)) entered.add(video);
+        visibleVideos.add(video);
+      } else {
+        visibleVideos.delete(video);
+        video.pause();
+      }
+    }
+
+    const scrollingDown = window.scrollY > previousScroll;
+    previousScroll = window.scrollY;
+    const orderedVideos = scrollingDown ? [...videos].reverse() : videos;
+    const next = orderedVideos.find((video) => entered.has(video))
+      ?? orderedVideos.find((video) => visibleVideos.has(video));
+
+    if (!visibleVideos.has(currentVideo)) currentVideo = null;
+    if (next && next !== currentVideo && (entered.size > 0 || !currentVideo)) playVideo(next);
+  }, { threshold: [0, .001] });
+
+  // Buffer the start before the video itself reaches the viewport.
+  const preloadObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        entry.target.preload = "auto";
+        preloadObserver.unobserve(entry.target);
+      }
+    }
+  }, { rootMargin: "450px 0px" });
+
+  videos.forEach((video) => {
+    video.autoplay = false;
+    observer.observe(video);
+    preloadObserver.observe(video);
+  });
+}
+
+document.querySelectorAll(".next-video").forEach((link) => {
+  const next = document.getElementById(link.hash.slice(1)).querySelector("video");
+  link.addEventListener("click", () => {
+    if (visibleVideos.has(next)) playVideo(next);
   });
 });
 
@@ -59,9 +139,7 @@ playlist.slice(0, -1).forEach((video, index) => {
         block: "center",
         behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
       });
+      if (visibleVideos.has(next)) playVideo(next);
     }
-    next.play().catch(() => {
-      // The native play control remains available if autoplay is blocked.
-    });
   });
 });
