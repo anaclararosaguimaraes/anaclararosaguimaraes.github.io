@@ -3,11 +3,8 @@ const featured = document.querySelector("#featured-art");
 const playlist = [...document.querySelectorAll("video[data-activity-video]")];
 const videos = [...document.querySelectorAll("video[data-viewport-video]")];
 const visibleVideos = new Set();
-let currentVideo = null;
-let playedChapter = "";
 
 function playVideo(video) {
-  currentVideo = video;
   video.muted = true;
   video.play().catch(() => {
     // If autoplay is blocked, the user can still use the native controls.
@@ -71,53 +68,38 @@ videos.forEach((video) => {
   });
   video.addEventListener("blur", hideControls);
   video.addEventListener("fullscreenchange", hideControls);
-  video.addEventListener("play", () => {
-    currentVideo = video;
-    videos.forEach((other) => {
-      if (other !== video && !other.paused) other.pause();
-    });
-  });
 });
 
 if ("IntersectionObserver" in window) {
-  let previousScroll = window.scrollY;
+  const waitingForScroll = new Set();
+  let initialView = true;
+
+  window.addEventListener("scroll", () => {
+    initialView = false;
+    waitingForScroll.forEach((video) => playVideo(video));
+    waitingForScroll.clear();
+  }, { once: true, passive: true });
 
   const observer = new IntersectionObserver((entries) => {
-    const scrollDelta = window.scrollY - previousScroll;
-    previousScroll = window.scrollY;
-    const currentIndex = videos.indexOf(currentVideo);
-    const entered = new Set();
     for (const entry of entries) {
       const video = entry.target;
-      if (entry.isIntersecting && entry.intersectionRect.height > 0) {
-        const approaching = currentIndex >= 0
-          && entry.intersectionRatio >= .2
-          && Math.sign(videos.indexOf(video) - currentIndex) * Math.sign(scrollDelta) > 0;
-        if (!visibleVideos.has(video) || approaching) entered.add(video);
-        visibleVideos.add(video);
+      const visible = entry.isIntersecting && entry.intersectionRect.height > 0;
+      if (!visible) {
+        waitingForScroll.delete(video);
+        if (visibleVideos.delete(video)) video.pause();
+        continue;
+      }
+      if (visibleVideos.has(video)) continue;
+
+      // On a tall screen the next video can already peek into the initial view.
+      if (initialView && visibleVideos.size > 0) {
+        waitingForScroll.add(video);
       } else {
-        visibleVideos.delete(video);
-        video.pause();
+        playVideo(video);
       }
+      visibleVideos.add(video);
     }
-
-    const chapter = window.location.hash;
-    if (chapter.startsWith("#video-") && chapter !== playedChapter) {
-      const destination = document.getElementById(chapter.slice(1))?.querySelector("video");
-      if (visibleVideos.has(destination)) {
-        playedChapter = chapter;
-        playVideo(destination);
-        return;
-      }
-    }
-
-    const orderedVideos = scrollDelta > 0 ? [...videos].reverse() : videos;
-    const next = orderedVideos.find((video) => entered.has(video))
-      ?? orderedVideos.find((video) => visibleVideos.has(video));
-
-    if (!visibleVideos.has(currentVideo)) currentVideo = null;
-    if (next && next !== currentVideo && (entered.size > 0 || !currentVideo)) playVideo(next);
-  }, { threshold: [0, .001, .2] });
+  }, { threshold: [0, .001] });
 
   // Buffer the start before the video itself reaches the viewport.
   const preloadObserver = new IntersectionObserver((entries) => {
@@ -140,7 +122,6 @@ document.querySelectorAll(".next-video").forEach((link) => {
   const next = document.getElementById(link.hash.slice(1)).querySelector("video");
   link.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    playedChapter = "";
     if (visibleVideos.has(next)) playVideo(next);
   });
 });
@@ -149,9 +130,9 @@ playlist.slice(0, -1).forEach((video, index) => {
   video.addEventListener("ended", () => {
     const next = playlist[index + 1];
     const frame = video.getBoundingClientRect();
-    const visibleHeight = Math.min(frame.bottom, window.innerHeight) - Math.max(frame.top, 0);
+    const viewportCenter = window.innerHeight / 2;
 
-    if (visibleHeight >= Math.min(frame.height, window.innerHeight) * .45) {
+    if (frame.top <= viewportCenter && frame.bottom >= viewportCenter) {
       next.scrollIntoView({
         block: "center",
         behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
