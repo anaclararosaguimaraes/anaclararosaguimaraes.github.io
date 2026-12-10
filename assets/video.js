@@ -4,6 +4,7 @@ const playlist = [...document.querySelectorAll("video[data-activity-video]")];
 const videos = [...document.querySelectorAll("video[data-viewport-video]")];
 const visibleVideos = new Set();
 let currentVideo = null;
+let playedChapter = "";
 
 function playVideo(video) {
   currentVideo = video;
@@ -82,11 +83,17 @@ if ("IntersectionObserver" in window) {
   let previousScroll = window.scrollY;
 
   const observer = new IntersectionObserver((entries) => {
+    const scrollDelta = window.scrollY - previousScroll;
+    previousScroll = window.scrollY;
+    const currentIndex = videos.indexOf(currentVideo);
     const entered = new Set();
     for (const entry of entries) {
       const video = entry.target;
       if (entry.isIntersecting && entry.intersectionRect.height > 0) {
-        if (!visibleVideos.has(video)) entered.add(video);
+        const approaching = currentIndex >= 0
+          && entry.intersectionRatio >= .2
+          && Math.sign(videos.indexOf(video) - currentIndex) * Math.sign(scrollDelta) > 0;
+        if (!visibleVideos.has(video) || approaching) entered.add(video);
         visibleVideos.add(video);
       } else {
         visibleVideos.delete(video);
@@ -94,15 +101,23 @@ if ("IntersectionObserver" in window) {
       }
     }
 
-    const scrollingDown = window.scrollY > previousScroll;
-    previousScroll = window.scrollY;
-    const orderedVideos = scrollingDown ? [...videos].reverse() : videos;
+    const chapter = window.location.hash;
+    if (chapter.startsWith("#video-") && chapter !== playedChapter) {
+      const destination = document.getElementById(chapter.slice(1))?.querySelector("video");
+      if (visibleVideos.has(destination)) {
+        playedChapter = chapter;
+        playVideo(destination);
+        return;
+      }
+    }
+
+    const orderedVideos = scrollDelta > 0 ? [...videos].reverse() : videos;
     const next = orderedVideos.find((video) => entered.has(video))
       ?? orderedVideos.find((video) => visibleVideos.has(video));
 
     if (!visibleVideos.has(currentVideo)) currentVideo = null;
     if (next && next !== currentVideo && (entered.size > 0 || !currentVideo)) playVideo(next);
-  }, { threshold: [0, .001] });
+  }, { threshold: [0, .001, .2] });
 
   // Buffer the start before the video itself reaches the viewport.
   const preloadObserver = new IntersectionObserver((entries) => {
@@ -123,7 +138,9 @@ if ("IntersectionObserver" in window) {
 
 document.querySelectorAll(".next-video").forEach((link) => {
   const next = document.getElementById(link.hash.slice(1)).querySelector("video");
-  link.addEventListener("click", () => {
+  link.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    playedChapter = "";
     if (visibleVideos.has(next)) playVideo(next);
   });
 });
